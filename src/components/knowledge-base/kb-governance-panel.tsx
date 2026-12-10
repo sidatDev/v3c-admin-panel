@@ -75,6 +75,8 @@ export function KbGovernancePanel() {
   const [submitting, setSubmitting] = useState(false);
 
   // Version History Drawer State
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [selectedHistoryEntry, setSelectedHistoryEntry] = useState<KbGovernedEntry | null>(null);
 
   useEffect(() => {
@@ -165,11 +167,31 @@ export function KbGovernancePanel() {
     }
   }
 
+  async function handleOpenHistoryDrawer(item: KbGovernedEntry) {
+    setSelectedHistoryEntry(item);
+    setIsHistoryDrawerOpen(true);
+    try {
+      setLoadingHistory(true);
+      const res: any = await api.get(`/api/kb/governance/${item.entryId}/versions`);
+      if (res?.data) {
+        setSelectedHistoryEntry(res.data);
+      }
+    } catch {
+      // Keep local `item` versions if the backend server has not restarted yet
+    } finally {
+      setLoadingHistory(false);
+    }
+  }
+
   async function handleRollback(entryId: number, targetVersionNumber: number) {
     try {
       await api.post(`/api/kb/governance/${entryId}/rollback`, { targetVersionNumber });
       toast.success(`1-Click Rollback complete: Entry #${entryId} restored to v${targetVersionNumber}`);
       await loadGovernance();
+      const res: any = await api.get(`/api/kb/governance/${entryId}/versions`).catch(() => null);
+      if (res?.data) {
+        setSelectedHistoryEntry(res.data);
+      }
     } catch (err: any) {
       toast.error(err.message || 'Rollback failed');
     }
@@ -488,7 +510,7 @@ export function KbGovernancePanel() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setSelectedHistoryEntry(item)}
+                            onClick={() => handleOpenHistoryDrawer(item)}
                             className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                           >
                             <History className="h-3 w-3" /> History ({item.versions.length})
@@ -501,64 +523,112 @@ export function KbGovernancePanel() {
               </div>
             )}
           </div>
-
-          {/* Version History & 1-Click Rollback Drawer */}
-          {selectedHistoryEntry && (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
-                    <History className="h-4 w-4 text-indigo-600" />
-                    Version History &amp; 1-Click Rollback — {selectedHistoryEntry.title} (#
-                    {selectedHistoryEntry.entryId})
-                  </h4>
-                  <p className="text-[11px] text-slate-600">
-                    Click &ldquo;Rollback to this Version&rdquo; on any historical snapshot to restore content and re-index RAG chunks immediately.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedHistoryEntry(null)}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                {selectedHistoryEntry.versions.map((ver) => (
-                  <div
-                    key={ver.versionNumber}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white p-3 border border-slate-200 text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-indigo-600">v{ver.versionNumber}</span>
-                        <span className="font-semibold text-slate-900">{ver.title}</span>
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                          {ver.changeType}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          by {ver.authorName} • {new Date(ver.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 line-clamp-2">{ver.content}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRollback(selectedHistoryEntry.entryId, ver.versionNumber)}
-                      className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-500 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Rollback to v{ver.versionNumber}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
+
+      {/* Fixed Right-Side Slide-Over Drawer for Version History & 1-Click Rollback */}
+      {isHistoryDrawerOpen && selectedHistoryEntry && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
+          <div
+            className="fixed inset-0"
+            onClick={() => {
+              setIsHistoryDrawerOpen(false);
+              setSelectedHistoryEntry(null);
+            }}
+          />
+          <div className="relative z-10 flex h-full w-full max-w-xl flex-col bg-white shadow-2xl border-l border-slate-200">
+            {/* Drawer Header */}
+            <div className="flex items-start justify-between border-b border-slate-200 bg-indigo-50/60 px-6 py-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <History className="h-5 w-5 text-indigo-600" />
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Version History &amp; 1-Click Rollback Drawer
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs font-semibold text-indigo-800">
+                  {selectedHistoryEntry.title} (Entry #{selectedHistoryEntry.entryId} • Current: v
+                  {selectedHistoryEntry.currentVersion})
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Click &ldquo;Rollback to vN&rdquo; on any snapshot to restore its content and re-index RAG chunks immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsHistoryDrawerOpen(false);
+                  setSelectedHistoryEntry(null);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Close ✕
+              </button>
+            </div>
+
+            {/* Drawer Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              {loadingHistory ? (
+                <div className="flex items-center justify-center py-12 text-xs text-slate-500 gap-2">
+                  <RefreshCw className="h-4 w-4 animate-spin text-indigo-600" />
+                  Fetching article version snapshots...
+                </div>
+              ) : (
+                selectedHistoryEntry.versions.map((ver) => {
+                  const isCurrent = ver.versionNumber === selectedHistoryEntry.currentVersion;
+                  return (
+                    <div
+                      key={ver.versionNumber}
+                      className={`rounded-xl border p-4 space-y-2 transition ${
+                        isCurrent
+                          ? 'border-indigo-300 bg-indigo-50/40 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                            v{ver.versionNumber}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">{ver.title}</span>
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                            {ver.changeType}
+                          </span>
+                          {isCurrent && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Active Version
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRollback(selectedHistoryEntry.entryId, ver.versionNumber)}
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 cursor-pointer shadow-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Rollback to v{ver.versionNumber}
+                        </button>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
+                        <span>Author: <strong className="text-slate-700">{ver.authorName}</strong></span>
+                        <span>•</span>
+                        <span>{new Date(ver.createdAt).toLocaleString()}</span>
+                        <span>•</span>
+                        <span className="font-mono">{ver.slaTier}</span>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                        {ver.content || 'No content snapshot recorded.'}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

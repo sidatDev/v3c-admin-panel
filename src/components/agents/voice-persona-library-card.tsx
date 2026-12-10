@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { toast } from 'sonner';
 import {
@@ -15,6 +15,8 @@ import {
   Clock,
   Radio,
   Users,
+  AlertCircle,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface VoiceCatalogItem {
@@ -25,6 +27,8 @@ interface VoiceCatalogItem {
   ageRange: string;
   characteristics: string;
   supportedLanguages: string[];
+  regionalAddOnLanguages?: string[];
+  baseProviderVoice: string;
   defaultSpeed: number;
   defaultWarmth: number;
 }
@@ -54,12 +58,21 @@ interface VoiceAssignmentConfig {
 
 interface PreviewPayload {
   voiceId: string;
+  providerVoice: string;
   personaName: string;
   category: string;
   language: string;
   pace: 'slow' | 'normal' | 'fast';
+  paceMultiplier: number;
   durationSeconds: number;
   brandNameInjected: string;
+  provider: string;
+  model: string;
+  keySource: string;
+  cacheHit: boolean;
+  audioSha256: string;
+  byteLength: number;
+  contentType: string;
   segments: { stage: string; text: string }[];
   fullScript: string;
   audioPreviewDataUri: string;
@@ -77,16 +90,22 @@ export function VoicePersonaLibraryCard({
   const [catalog, setCatalog] = useState<VoiceCatalogItem[]>([]);
   const [assignment, setAssignment] = useState<VoiceAssignmentConfig | null>(null);
 
-  // 15-Second Preview Player State
+  // 15-Second Real OpenAI TTS Preview Player State
   const [previewVoiceId, setPreviewVoiceId] = useState('shimmer');
   const [previewLanguage, setPreviewLanguage] = useState('English');
   const [previewPace, setPreviewPace] = useState<'slow' | 'normal' | 'fast'>('normal');
   const [previewData, setPreviewData] = useState<PreviewPayload | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [synthesizingVoiceId, setSynthesizingVoiceId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [actualAudioDuration, setActualAudioDuration] = useState<number | null>(null);
   const [showShortlistOnly, setShowShortlistOnly] = useState(false);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Session Rotation Tester State
   const [lastResolvedSession, setLastResolvedSession] = useState<{
+    resolvedVoiceId: string;
     personaName: string;
     reason: string;
     mode: string;
@@ -96,6 +115,12 @@ export function VoicePersonaLibraryCard({
     if (agentId) {
       loadVoiceLibrary();
     }
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
   }, [agentId]);
 
   async function loadVoiceLibrary() {
@@ -151,9 +176,23 @@ export function VoicePersonaLibraryCard({
     setAssignment({ ...assignment, shortlistedVoiceIds: nextList });
   }
 
+  function handleStopSample() {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    setIsPlaying(false);
+  }
+
   async function handlePlay15SecSample(targetVoiceId?: string) {
     const voiceToPlay = targetVoiceId || previewVoiceId;
     if (targetVoiceId) setPreviewVoiceId(targetVoiceId);
+
+    handleStopSample();
+    setPreviewError(null);
+    setActualAudioDuration(null);
+    setSynthesizingVoiceId(voiceToPlay);
 
     try {
       const res: any = await api.post(`/api/agents/${agentId}/voice-library/preview`, {
@@ -163,36 +202,44 @@ export function VoicePersonaLibraryCard({
         brandName: assignment?.customBrandName || 'IGI Insurance',
       });
       const payload: PreviewPayload = res.data;
-      setPreviewData(payload);
-      setIsPlaying(true);
-
-      // Play acoustic chime envelope
-      if (typeof window !== 'undefined' && payload.audioPreviewDataUri) {
-        const audio = new Audio(payload.audioPreviewDataUri);
-        audio.play().catch(() => {});
+      if (!payload || !payload.audioPreviewDataUri) {
+        throw new Error('Provider returned no audio stream');
       }
 
-      // Speak full 15s script via Web Speech API if available in browser
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(payload.fullScript);
-        utterance.rate = previewPace === 'slow' ? 0.85 : previewPace === 'fast' ? 1.2 : 1.0;
-        utterance.onend = () => setIsPlaying(false);
-        window.speechSynthesis.speak(utterance);
-      } else {
-        setTimeout(() => setIsPlaying(false), 3000);
+      setPreviewData(payload);
+
+      if (typeof window !== 'undefined') {
+        const audio = new Audio(payload.audioPreviewDataUri);
+        audioRef.current = audio;
+
+        audio.onloadedmetadata = () => {
+          if (audio.duration && isFinite(audio.duration)) {
+            setActualAudioDuration(Number(audio.duration.toFixed(1)));
+          }
+        };
+
+        audio.onended = () => {
+          setIsPlaying(false);
+        };
+
+        audio.onerror = () => {
+          setIsPlaying(false);
+          const msg = 'Failed to decode MP3 audio stream from OpenAI TTS';
+          setPreviewError(msg);
+          toast.error(msg);
+        };
+
+        await audio.play();
+        setIsPlaying(true);
       }
     } catch (err: any) {
-      toast.error(err.message || 'Failed to generate 15s voice sample');
       setIsPlaying(false);
+      const errMsg = err?.message || 'OpenAI TTS synthesis failed';
+      setPreviewError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setSynthesizingVoiceId(null);
     }
-  }
-
-  function handleStopSample() {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsPlaying(false);
   }
 
   async function handleSimulateNextSessionCall() {
@@ -201,13 +248,18 @@ export function VoicePersonaLibraryCard({
         channel: 'web_voice',
       });
       if (res.data) {
+        const resolvedId = res.data.resolvedVoiceId;
+        const resolvedName = res.data.persona?.name || resolvedId;
         setLastResolvedSession({
-          personaName: res.data.persona?.name || res.data.resolvedVoiceId,
+          resolvedVoiceId: resolvedId,
+          personaName: resolvedName,
           reason: res.data.resolutionReason,
           mode: res.data.mode,
         });
+        setPreviewVoiceId(resolvedId);
         await loadVoiceLibrary();
-        toast.success(`Session resolved to: ${res.data.persona?.name}`);
+        toast.success(`Session resolved to ${resolvedName} — synthesizing live OpenAI TTS preview...`);
+        await handlePlay15SecSample(resolvedId);
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to simulate session voice resolution');
@@ -218,7 +270,7 @@ export function VoicePersonaLibraryCard({
     return (
       <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5 flex items-center gap-3 text-xs text-slate-500">
         <RefreshCw className="h-4 w-4 animate-spin text-indigo-600" />
-        Loading V3C Multi-Voice Persona Library &amp; 15-Second Preview Player...
+        Loading V3C Multi-Voice Persona Library &amp; OpenAI TTS Preview Player...
       </div>
     );
   }
@@ -238,7 +290,7 @@ export function VoicePersonaLibraryCard({
               V3C Multi-Voice Persona Library, Rotation Pool &amp; 15s Sample Player
             </h3>
             <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-indigo-700">
-              Blueprint Sec 7.2
+              OpenAI gpt-4o-mini-tts
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -249,8 +301,9 @@ export function VoicePersonaLibraryCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={Boolean(synthesizingVoiceId)}
             onClick={handleSimulateNextSessionCall}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-indigo-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-indigo-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 transition cursor-pointer"
           >
             <Shuffle className="h-3.5 w-3.5" />
             Simulate Next Call Voice
@@ -271,6 +324,9 @@ export function VoicePersonaLibraryCard({
         <div className="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-900">
           <div>
             <span className="font-bold">Simulated Session Persona:</span> {lastResolvedSession.personaName}{' '}
+            <span className="font-mono text-[11px] text-emerald-800">
+              [voice={lastResolvedSession.resolvedVoiceId}]
+            </span>{' '}
             <span className="text-emerald-700">({lastResolvedSession.reason})</span>
           </div>
           <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
@@ -402,7 +458,7 @@ export function VoicePersonaLibraryCard({
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-indigo-600" />
             <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              15-Second Standardized Voice Sample Preview Player
+              15-Second Standardized Voice Sample Preview Player (Live OpenAI TTS)
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -421,7 +477,22 @@ export function VoicePersonaLibraryCard({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Active Preview Persona</label>
+            <select
+              value={previewVoiceId}
+              onChange={(e) => setPreviewVoiceId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+            >
+              {catalog.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.baseProviderVoice})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Custom Brand Name</label>
             <input
@@ -437,14 +508,22 @@ export function VoicePersonaLibraryCard({
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">Preview Language</label>
             <select
               value={previewLanguage}
-              onChange={(e) => setPreviewLanguage(e.target.value)}
+              onChange={(e) => {
+                setPreviewLanguage(e.target.value);
+                setPreviewError(null);
+              }}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             >
-              {['English', 'Urdu', 'Sindhi', 'Punjabi', 'Pashto', 'Arabic'].map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
+              <optgroup label="Supported by OpenAI gpt-4o-mini-tts">
+                <option value="English">English (Supported)</option>
+                <option value="Urdu">Urdu (Supported)</option>
+                <option value="Arabic">Arabic (Supported)</option>
+              </optgroup>
+              <optgroup label="Requires Regional TTS Add-on Provider">
+                <option value="Sindhi">Sindhi (Regional Add-on Required)</option>
+                <option value="Punjabi">Punjabi (Regional Add-on Required)</option>
+                <option value="Pashto">Pashto (Regional Add-on Required)</option>
+              </optgroup>
             </select>
           </div>
 
@@ -455,9 +534,9 @@ export function VoicePersonaLibraryCard({
               onChange={(e) => setPreviewPace(e.target.value as any)}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
             >
-              <option value="slow">Slow (0.85x)</option>
-              <option value="normal">Normal (1.0x)</option>
-              <option value="fast">Fast (1.20x)</option>
+              <option value="slow">Slow (0.80x)</option>
+              <option value="normal">Normal (1.00x)</option>
+              <option value="fast">Fast (1.25x)</option>
             </select>
           </div>
 
@@ -465,11 +544,21 @@ export function VoicePersonaLibraryCard({
             {!isPlaying ? (
               <button
                 type="button"
+                disabled={Boolean(synthesizingVoiceId)}
                 onClick={() => handlePlay15SecSample()}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
               >
-                <Play className="h-3.5 w-3.5" />
-                Play 15s Sample
+                {synthesizingVoiceId ? (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    Synthesizing...
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    Play 15s Sample
+                  </>
+                )}
               </button>
             ) : (
               <button
@@ -484,13 +573,33 @@ export function VoicePersonaLibraryCard({
           </div>
         </div>
 
-        {previewData && (
+        {/* Actionable Error Alert if Provider / Language / Key Fails */}
+        {previewError && (
+          <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
+            <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">TTS Synthesis Error</div>
+              <div className="text-rose-800 mt-0.5">{previewError}</div>
+            </div>
+          </div>
+        )}
+
+        {previewData && !previewError && (
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-indigo-700">
               <span>
-                Playing: {previewData.personaName} ({previewData.category}) • Brand: &ldquo;{previewData.brandNameInjected}&rdquo;
+                Playing: {previewData.personaName} (voice: <code className="font-mono">{previewData.providerVoice}</code>) • Brand: &ldquo;{previewData.brandNameInjected}&rdquo;
               </span>
-              <span>15s Standard Script ({previewData.pace.toUpperCase()})</span>
+              <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-600">
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800 font-bold">
+                  <ShieldCheck className="h-3 w-3" />
+                  {previewData.model} ({previewData.keySource})
+                </span>
+                <span>Speed: {previewData.paceMultiplier}x ({previewData.pace.toUpperCase()})</span>
+                {actualAudioDuration !== null && <span>Duration: {actualAudioDuration}s</span>}
+                <span>{(previewData.byteLength / 1024).toFixed(1)} KB MP3</span>
+                <span title={previewData.audioSha256}>SHA256: {previewData.audioSha256.slice(0, 10)}…</span>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               {previewData.segments.map((seg, idx) => (
@@ -510,6 +619,7 @@ export function VoicePersonaLibraryCard({
           const inPool = assignment.rotationPoolIds.includes(v.id);
           const isShortlisted = assignment.shortlistedVoiceIds.includes(v.id);
           const isPrimaryFixed = assignment.fixedVoiceId === v.id;
+          const isSynthesizingThis = synthesizingVoiceId === v.id;
 
           return (
             <div
@@ -525,7 +635,12 @@ export function VoicePersonaLibraryCard({
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-slate-900">{v.name}</div>
+                    <div className="text-xs font-bold text-slate-900">
+                      {v.name}{' '}
+                      <span className="font-mono text-[10px] font-normal text-slate-500">
+                        [{v.baseProviderVoice}]
+                      </span>
+                    </div>
                     <div className="text-[10px] font-semibold text-indigo-600">{v.category}</div>
                   </div>
                   <button
@@ -545,9 +660,18 @@ export function VoicePersonaLibraryCard({
                   {v.supportedLanguages.map((lang) => (
                     <span
                       key={lang}
-                      className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700"
+                      className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800"
                     >
                       {lang}
+                    </span>
+                  ))}
+                  {v.regionalAddOnLanguages?.map((lang) => (
+                    <span
+                      key={lang}
+                      title="Requires Regional TTS Add-on Provider"
+                      className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                    >
+                      {lang} (Add-on)
                     </span>
                   ))}
                 </div>
@@ -556,10 +680,19 @@ export function VoicePersonaLibraryCard({
               <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                 <button
                   type="button"
+                  disabled={Boolean(synthesizingVoiceId)}
                   onClick={() => handlePlay15SecSample(v.id)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 disabled:opacity-50 cursor-pointer"
                 >
-                  <Play className="h-3 w-3" /> Preview 15s
+                  {isSynthesizingThis ? (
+                    <>
+                      <RefreshCw className="h-3 w-3 animate-spin" /> Synthesizing...
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3 w-3" /> Preview 15s
+                    </>
+                  )}
                 </button>
 
                 {assignment.mode === 'ROTATION_POOL' ? (

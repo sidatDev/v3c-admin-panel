@@ -2,12 +2,12 @@
 
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import Link from 'next/link';
 import { ColumnDef, PaginationState } from '@tanstack/react-table';
 import { MessageSquare, Eye, Calendar, User, ArrowRight, RefreshCw, Trash2, Download, Mic, Filter } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { DataTable } from '@/components/ui/data-table';
+import { RowActionsMenu } from '@/components/ui/row-actions-menu';
 import { useAuth } from '@/providers/auth-provider';
 
 interface ConversationItem {
@@ -199,7 +199,7 @@ export default function ConversationsPage() {
       accessorKey: 'message',
       header: 'Latest Message',
       cell: ({ row }) => (
-        <p className="max-w-md truncate text-xs text-slate-600" title={row.original.message}>
+        <p className="max-w-xs truncate text-xs text-slate-600" title={row.original.message}>
           <span className="font-semibold text-slate-800 capitalize">{row.original.sender}: </span>
           {row.original.message}
         </p>
@@ -229,29 +229,32 @@ export default function ConversationsPage() {
     {
       id: 'actions',
       header: 'Actions',
-      cell: ({ row }) => (
-        <div className="flex items-center gap-3">
-          <Link
-            href={`/conversations/${row.original.id}`}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-500 hover:underline"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            View
-          </Link>
-          <button
-            onClick={() => handleDelete(row.original.id)}
-            disabled={deletingId === row.original.id}
-            title="Delete Conversation"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-500 disabled:opacity-50"
-          >
-            {deletingId === row.original.id ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="h-3.5 w-3.5" />
-            )}
-          </button>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const isDeleting = deletingId === row.original.id;
+        return (
+          <RowActionsMenu
+            ariaLabel={`Actions for conversation #${row.original.id}`}
+            items={[
+              {
+                label: 'View',
+                icon: <Eye className="h-3.5 w-3.5 text-indigo-600" />,
+                href: `/conversations/${row.original.id}`,
+              },
+              {
+                label: isDeleting ? 'Deleting...' : 'Delete',
+                icon: isDeleting ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                ),
+                onClick: () => handleDelete(row.original.id),
+                disabled: isDeleting,
+                variant: 'danger',
+              },
+            ]}
+          />
+        );
+      },
     },
   ];
 
