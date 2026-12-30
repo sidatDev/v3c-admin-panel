@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileText, Plus, Trash2, RefreshCw, Edit2, Eye } from 'lucide-react';
+import { FileText, Plus, Trash2, RefreshCw, Edit2, Eye, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 
 interface CustomKnowledgeItem {
@@ -11,6 +11,9 @@ interface CustomKnowledgeItem {
   fileName: string | null;
   content: string | null;
   createdAt: string;
+  totalChunks?: number;
+  embeddedChunks?: number;
+  embeddingStatus?: 'embedded' | 'missing' | 'partial' | 'none';
 }
 
 export default function CustomKnowledgePage() {
@@ -140,6 +143,26 @@ export default function CustomKnowledgePage() {
                 <p className="mt-3 text-xs text-slate-600 leading-relaxed whitespace-pre-wrap line-clamp-6">
                   {item.content}
                 </p>
+
+                {/* Embedding Status Message */}
+                <div className="mt-3">
+                  {item.embeddingStatus === 'embedded' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Embedded ({item.embeddedChunks ?? 0}/{item.totalChunks ?? 0} chunks)
+                    </span>
+                  ) : item.embeddingStatus === 'partial' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                      <AlertTriangle className="h-3 w-3" />
+                      Partially Embedded ({item.embeddedChunks ?? 0}/{item.totalChunks ?? 0} chunks)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700">
+                      <XCircle className="h-3 w-3" />
+                      Not Embedded ({item.embeddedChunks ?? 0}/{item.totalChunks ?? 0} chunks)
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-2 text-[10px] text-slate-400">
                 <span>Added {new Date(item.createdAt).toLocaleDateString()}</span>

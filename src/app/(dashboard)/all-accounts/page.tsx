@@ -14,6 +14,8 @@ import {
   X,
   MessageSquare,
   Mic,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -46,30 +48,44 @@ interface AccountRow {
   };
 }
 
-function TokenCell({ status, color }: { status?: ModeTokenStatus; color: 'indigo' | 'purple' }) {
+function TokenCell({ status }: { status?: ModeTokenStatus }) {
   const used = status?.used ?? 0;
   const limit = status?.limit ?? null;
   const percent = status?.percent ?? 0;
-  const depleted = status?.depleted ?? false;
 
-  const barClass = depleted
+  const isZero = limit === 0;
+  const isAllocated = limit !== null && limit > 0;
+
+  const containerClass = isZero
+    ? 'rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5'
+    : isAllocated
+    ? 'rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5'
+    : 'px-1 py-1';
+
+  const textClass = isZero
+    ? 'font-bold text-red-700'
+    : isAllocated
+    ? 'font-semibold text-emerald-700'
+    : 'text-slate-500';
+
+  const barClass = isZero
     ? 'bg-red-500'
-    : percent >= 80
-    ? 'bg-amber-500'
-    : color === 'indigo'
-    ? 'bg-indigo-600'
-    : 'bg-purple-600';
+    : isAllocated
+    ? 'bg-emerald-500'
+    : 'bg-slate-400';
 
   return (
-    <div className="min-w-[140px] space-y-1">
+    <div className={`min-w-[140px] space-y-1 ${containerClass}`}>
       <div className="flex items-center justify-between text-[11px] font-medium">
-        <span className="text-slate-900">{used.toLocaleString()}</span>
-        <span className={depleted ? 'font-bold text-red-600' : 'text-slate-500'}>
+        <span className={isZero ? 'text-red-800' : isAllocated ? 'text-emerald-900' : 'text-slate-900'}>
+          {used.toLocaleString()}
+        </span>
+        <span className={textClass}>
           / {limit !== null ? limit.toLocaleString() : 'Unlimited'}
         </span>
       </div>
       {limit !== null && (
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className={`h-1.5 w-full overflow-hidden rounded-full ${isZero ? 'bg-red-100' : 'bg-emerald-100'}`}>
           <div
             className={`h-full rounded-full transition-all ${barClass}`}
             style={{ width: `${Math.min(100, percent)}%` }}
@@ -95,6 +111,10 @@ export default function AllAccountsPage() {
   const [textLimitInput, setTextLimitInput] = useState('');
   const [voiceLimitInput, setVoiceLimitInput] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Delete Modal State
+  const [deleting, setDeleting] = useState<AccountRow | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (!isLoading && isAuthenticated && isAllowed) {
@@ -168,6 +188,33 @@ export default function AllAccountsPage() {
       toast.error(err?.message || 'Failed to save token allocation.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleting) return;
+    try {
+      setIsDeleting(true);
+      const deletedTenantId = deleting.Tenant?.id;
+      await api.delete(`/api/super-admin/accounts/${deleting.id}`);
+
+      setAccounts((prev) =>
+        deletedTenantId
+          ? prev.filter((row) => row.Tenant?.id !== deletedTenantId && row.id !== deleting.id)
+          : prev.filter((row) => row.id !== deleting.id)
+      );
+      if (deletedTenantId) {
+        setTotalTenants((prev) => Math.max(0, prev - 1));
+      }
+
+      toast.success(
+        `Deleted account ${deleting.email} and workspace ${deleting.Tenant?.name || ''}`
+      );
+      setDeleting(null);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete account.');
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -310,21 +357,32 @@ export default function AllAccountsPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <TokenCell status={acc.tokenUsage?.text} color="indigo" />
+                      <TokenCell status={acc.tokenUsage?.text} />
                     </td>
                     <td className="px-4 py-3">
-                      <TokenCell status={acc.tokenUsage?.voice} color="purple" />
+                      <TokenCell status={acc.tokenUsage?.voice} />
                     </td>
                     <td className="px-4 py-3 text-right">
-                      {acc.Tenant?.id && (
-                        <button
-                          onClick={() => openAllocationModal(acc)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition whitespace-nowrap"
-                        >
-                          <SlidersHorizontal className="h-3.5 w-3.5" />
-                          Allocate
-                        </button>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {acc.Tenant?.id && (
+                          <button
+                            onClick={() => openAllocationModal(acc)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition whitespace-nowrap"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            Allocate
+                          </button>
+                        )}
+                        {acc.email.toLowerCase() !== 'admin@example.com' && (
+                          <button
+                            onClick={() => setDeleting(acc)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition whitespace-nowrap"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -420,6 +478,67 @@ export default function AllAccountsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Delete Account &amp; Workspace?</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  This will permanently delete both the user account and its associated workspace
+                  from the live database:
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div>
+                <span className="font-semibold text-slate-700">User Account:</span>{' '}
+                <span className="text-slate-900">{deleting.name} ({deleting.email})</span>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">Workspace / Tenant:</span>{' '}
+                <span className="text-slate-900">
+                  {deleting.Tenant?.name || '—'} {deleting.Tenant?.slug ? `(${deleting.Tenant.slug})` : ''}
+                </span>
+              </div>
+            </div>
+
+            {deleting.Tenant?.id &&
+              accounts.filter((a) => a.Tenant?.id === deleting.Tenant?.id).length > 1 && (
+                <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Warning: This workspace has{' '}
+                  {accounts.filter((a) => a.Tenant?.id === deleting.Tenant?.id).length} user
+                  accounts. Deleting it will remove all of them.
+                </p>
+              )}
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleting(null)}
+                disabled={isDeleting}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {isDeleting ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
           </div>
         </div>
       )}
