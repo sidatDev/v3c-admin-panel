@@ -62,7 +62,8 @@ const RESERVED_PATHS = [
   'billing',
   'account',
   'notifications',
-  'departments'
+  'departments',
+  'all-accounts'
 ];
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {

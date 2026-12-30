@@ -26,7 +26,8 @@ const RESERVED_PATHS = [
   'billing',
   'account',
   'notifications',
-  'departments'
+  'departments',
+  'all-accounts'
 ];
 
 export function middleware(request: NextRequest) {

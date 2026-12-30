@@ -52,6 +52,8 @@ export const SUB_NAV_ITEM_PERMISSIONS: Record<string, RoleLevel[]> = {
   '/knowledge-base/sitemap': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
   '/knowledge-base/custom': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
   '/knowledge-base/documents': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
+  '/ai-logs': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT'],
+  '/ai-logs/usage': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT'],
 };
 
 export function isNavItemVisible(

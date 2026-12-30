@@ -108,7 +108,17 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       action: 'view' 
     },
     { name: 'Analytics', href: '/analytics', icon: BarChart3, resource: 'analytics', action: 'view' },
-    { name: 'AI Logs & Telemetry', href: '/ai-logs', icon: Activity, resource: 'ai_logs', action: 'view' },
+    {
+      name: 'AI Logs & Telemetry',
+      href: '/ai-logs',
+      icon: Activity,
+      resource: 'ai_logs',
+      action: 'view',
+      subItems: [
+        { name: 'Logs', href: '/ai-logs' },
+        { name: 'AI Usage', href: '/ai-logs/usage' },
+      ]
+    },
     { 
       name: 'Manage Widget', 
       href: '/manage-widget', 
@@ -152,6 +162,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     },
   ];
 
+  const isPrimaryAdmin = user?.email?.toLowerCase() === 'admin@example.com';
+
   const domainNavItems: SidebarItem[] = [
     { 
       name: 'Domain Settings', 
@@ -161,6 +173,9 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       action: 'view'
     },
     { name: 'Billing', href: '/billing', icon: CreditCard, resource: 'billing', action: 'view' },
+    ...(isPrimaryAdmin
+      ? [{ name: 'All Accounts', href: '/all-accounts', icon: ShieldCheck }]
+      : []),
   ];
 
   const roleLevel = resolveRoleLevel(user);
@@ -186,7 +201,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const RESERVED_PATHS = React.useMemo(() => [
     'dashboard', 'analytics', 'conversations', 'agent-inbox', 'ai-agents', 'ai-logs',
     'leads', 'manage-widget', 'integrations', 'knowledge-base', 'ai-search',
-    'team-management', 'departments', 'roles-permissions', 'domain-settings', 'billing', 'account', 'notifications'
+    'team-management', 'departments', 'roles-permissions', 'domain-settings', 'billing', 'account', 'notifications', 'all-accounts'
   ], []);
 
   const currentPathSlug = React.useMemo(() => {
