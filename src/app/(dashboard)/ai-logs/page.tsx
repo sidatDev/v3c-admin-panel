@@ -17,7 +17,9 @@ import {
   Sliders,
   HelpCircle,
   Download,
-  Calendar
+  Calendar,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 interface AiLogItem {
@@ -51,18 +53,30 @@ export default function AiLogsPage() {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
 
+  const [page, setPage] = useState<number>(1);
+  const [limit, setLimit] = useState<number>(10);
+  const [total, setTotal] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+
+  // Reset to page 1 when filters or page size change
+  useEffect(() => {
+    setPage(1);
+  }, [modeFilter, fallbackOnly, search, period, startDate, endDate, limit]);
+
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
       loadLogs();
     } else if (!isLoading && !isAuthenticated) {
       setLoading(false);
     }
-  }, [isAuthenticated, isLoading, modeFilter, fallbackOnly, search, period, startDate, endDate]);
+  }, [isAuthenticated, isLoading, modeFilter, fallbackOnly, search, period, startDate, endDate, page, limit]);
 
   async function loadLogs() {
     try {
       setLoading(true);
       const params = new URLSearchParams();
+      params.append('page', String(page));
+      params.append('limit', String(limit));
       if (modeFilter) params.append('mode', modeFilter);
       if (fallbackOnly) params.append('fallbackTriggered', 'true');
       if (search) params.append('search', search);
@@ -76,6 +90,10 @@ export default function AiLogsPage() {
 
       const res: any = await api.get(`/api/ai-logs?${params.toString()}`);
       setLogs(res.data || []);
+      if (res.meta) {
+        setTotal(Number(res.meta.total || 0));
+        setTotalPages(Math.max(1, Number(res.meta.totalPages || 1)));
+      }
     } catch (err: any) {
       console.error('Failed to load AI logs:', err);
     } finally {
@@ -270,6 +288,57 @@ export default function AiLogsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* Pagination Footer */}
+        {!loading && total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Showing{' '}
+                <span className="font-semibold text-slate-900">
+                  {(page - 1) * limit + 1}–{Math.min(page * limit, total)}
+                </span>{' '}
+                of <span className="font-semibold text-slate-900">{total.toLocaleString()}</span> logs
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">Rows per page:</span>
+                <select
+                  value={limit}
+                  onChange={(e) => setLimit(Number(e.target.value))}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 transition"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Previous
+              </button>
+              <span className="px-2 font-semibold text-slate-700">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page >= totalPages}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 transition"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </div>
