@@ -16,6 +16,8 @@ import {
   Mic,
   Trash2,
   AlertTriangle,
+  Plus,
+  History,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -106,11 +108,17 @@ export default function AllAccountsPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
-  // Allocation Modal State
+  // Allocation / Top-Up Modal State
   const [editing, setEditing] = useState<AccountRow | null>(null);
+  const [allocMode, setAllocMode] = useState<'topup' | 'set'>('topup');
   const [textLimitInput, setTextLimitInput] = useState('');
   const [voiceLimitInput, setVoiceLimitInput] = useState('');
+  const [topupNote, setTopupNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [topupHistory, setTopupHistory] = useState<
+    Array<{ id: number; textTokens: number; voiceTokens: number; note: string | null; allocatedBy: string | null; createdAt: string }>
+  >([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Delete Modal State
   const [deleting, setDeleting] = useState<AccountRow | null>(null);
@@ -141,26 +149,62 @@ export default function AllAccountsPage() {
     }
   }
 
-  function openAllocationModal(acc: AccountRow) {
+  async function openAllocationModal(acc: AccountRow) {
     setEditing(acc);
-    const tLim = acc.tokenUsage?.text?.limit;
-    const vLim = acc.tokenUsage?.voice?.limit;
-    setTextLimitInput(tLim !== null && tLim !== undefined ? String(tLim) : '');
-    setVoiceLimitInput(vLim !== null && vLim !== undefined ? String(vLim) : '');
+    setAllocMode('topup');
+    setTextLimitInput('');
+    setVoiceLimitInput('');
+    setTopupNote('');
+    setTopupHistory([]);
+
+    if (acc.Tenant?.id) {
+      try {
+        setLoadingHistory(true);
+        const res = await api.get<{
+          status: string;
+          data: { topups: Array<{ id: number; textTokens: number; voiceTokens: number; note: string | null; allocatedBy: string | null; createdAt: string }> };
+        }>(`/api/super-admin/tenants/${acc.Tenant.id}/token-topups`);
+        setTopupHistory(res.data?.topups || []);
+      } catch {
+        setTopupHistory([]);
+      } finally {
+        setLoadingHistory(false);
+      }
+    }
+  }
+
+  function switchAllocMode(next: 'topup' | 'set') {
+    setAllocMode(next);
+    if (!editing) return;
+    if (next === 'set') {
+      const tLim = editing.tokenUsage?.text?.limit;
+      const vLim = editing.tokenUsage?.voice?.limit;
+      setTextLimitInput(tLim !== null && tLim !== undefined ? String(tLim) : '');
+      setVoiceLimitInput(vLim !== null && vLim !== undefined ? String(vLim) : '');
+    } else {
+      setTextLimitInput('');
+      setVoiceLimitInput('');
+      setTopupNote('');
+    }
   }
 
   async function handleSaveAllocation(e: React.FormEvent) {
     e.preventDefault();
     if (!editing?.Tenant?.id) return;
 
-    const textTokenLimit = textLimitInput.trim() === '' ? null : Number(textLimitInput.trim());
-    const voiceTokenLimit = voiceLimitInput.trim() === '' ? null : Number(voiceLimitInput.trim());
+    const textTokenLimit = textLimitInput.trim() === '' ? (allocMode === 'topup' ? 0 : null) : Number(textLimitInput.trim());
+    const voiceTokenLimit = voiceLimitInput.trim() === '' ? (allocMode === 'topup' ? 0 : null) : Number(voiceLimitInput.trim());
 
     if (
       (textTokenLimit !== null && (!Number.isFinite(textTokenLimit) || textTokenLimit < 0)) ||
       (voiceTokenLimit !== null && (!Number.isFinite(voiceTokenLimit) || voiceTokenLimit < 0))
     ) {
-      toast.error('Please enter valid non-negative numbers or leave blank for Unlimited.');
+      toast.error('Please enter valid non-negative numbers.');
+      return;
+    }
+
+    if (allocMode === 'topup' && (textTokenLimit || 0) === 0 && (voiceTokenLimit || 0) === 0) {
+      toast.error('Enter at least one Text or Voice token amount to top up.');
       return;
     }
 
@@ -169,21 +213,43 @@ export default function AllAccountsPage() {
       const tenantId = editing.Tenant.id;
       const res = await api.put<{
         status: string;
-        data: { tenantId: string; text: ModeTokenStatus; voice: ModeTokenStatus };
+        data: {
+          tenantId: string;
+          text: ModeTokenStatus;
+          voice: ModeTokenStatus;
+          topups?: Array<{ id: number; textTokens: number; voiceTokens: number; note: string | null; allocatedBy: string | null; createdAt: string }>;
+        };
       }>(`/api/super-admin/tenants/${tenantId}/token-allocation`, {
+        mode: allocMode,
         textTokenLimit,
         voiceTokenLimit,
+        note: allocMode === 'topup' ? topupNote.trim() || undefined : undefined,
       });
 
-      // Update all accounts belonging to that same tenant locally
       setAccounts((prev) =>
         prev.map((row) =>
-          row.Tenant?.id === tenantId ? { ...row, tokenUsage: res.data } : row
+          row.Tenant?.id === tenantId
+            ? { ...row, tokenUsage: { tenantId: res.data.tenantId, text: res.data.text, voice: res.data.voice } }
+            : row
         )
       );
+      setEditing((prev) =>
+        prev
+          ? { ...prev, tokenUsage: { tenantId: res.data.tenantId, text: res.data.text, voice: res.data.voice } }
+          : null
+      );
+      if (res.data.topups) setTopupHistory(res.data.topups);
+      if (allocMode === 'topup') {
+        setTextLimitInput('');
+        setVoiceLimitInput('');
+        setTopupNote('');
+      }
 
-      toast.success(`Token limits saved for ${editing.Tenant.name}`);
-      setEditing(null);
+      toast.success(
+        allocMode === 'topup'
+          ? `Tokens topped up for ${editing.Tenant.name}!`
+          : `Token limits updated for ${editing.Tenant.name}!`
+      );
     } catch (err: any) {
       toast.error(err?.message || 'Failed to save token allocation.');
     } finally {
@@ -392,13 +458,13 @@ export default function AllAccountsPage() {
         </div>
       </div>
 
-      {/* Allocation Modal */}
+      {/* Token Top-Up & Allocation Modal */}
       {editing && editing.Tenant && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Allocate Token Limits</h2>
+                <h2 className="text-lg font-bold text-slate-900">Manage Company Tokens</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Workspace: <span className="font-semibold text-slate-700">{editing.Tenant.name}</span>
                 </p>
@@ -411,16 +477,40 @@ export default function AllAccountsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveAllocation} className="mt-5 space-y-4">
+            {/* Mode Tabs */}
+            <div className="mt-4 flex gap-1 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => switchAllocMode('topup')}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  allocMode === 'topup' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Top Up (Add Tokens)
+              </button>
+              <button
+                type="button"
+                onClick={() => switchAllocMode('set')}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  allocMode === 'set' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Set Fixed Limit
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAllocation} className="mt-4 space-y-4">
               {/* Text Limit */}
               <div className="space-y-1.5">
                 <label className="flex items-center justify-between text-xs font-semibold text-slate-700">
                   <span className="flex items-center gap-1.5">
                     <MessageSquare className="h-3.5 w-3.5 text-indigo-600" />
-                    Text LLM Token Limit
+                    {allocMode === 'topup' ? 'Add Text Tokens (+)' : 'Text LLM Token Limit'}
                   </span>
                   <span className="font-normal text-slate-500">
-                    Used: {(editing.tokenUsage?.text?.used ?? 0).toLocaleString()}
+                    Current: {editing.tokenUsage?.text?.limit !== null && editing.tokenUsage?.text?.limit !== undefined ? editing.tokenUsage.text.limit.toLocaleString() : 'Unlimited'} (Used: {(editing.tokenUsage?.text?.used ?? 0).toLocaleString()})
                   </span>
                 </label>
                 <input
@@ -429,9 +519,14 @@ export default function AllAccountsPage() {
                   step={1}
                   value={textLimitInput}
                   onChange={(e) => setTextLimitInput(e.target.value)}
-                  placeholder="Leave blank for Unlimited (e.g. 50000)"
+                  placeholder={allocMode === 'topup' ? 'e.g. 50000' : 'Leave blank for Unlimited (or 0 to block)'}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                 />
+                {allocMode === 'topup' && Number(textLimitInput) > 0 && (
+                  <p className="text-[11px] font-medium text-emerald-700">
+                    New total Text limit: {((editing.tokenUsage?.text?.limit ?? 0) + Number(textLimitInput)).toLocaleString()} tokens
+                  </p>
+                )}
               </div>
 
               {/* Voice Limit */}
@@ -439,10 +534,10 @@ export default function AllAccountsPage() {
                 <label className="flex items-center justify-between text-xs font-semibold text-slate-700">
                   <span className="flex items-center gap-1.5">
                     <Mic className="h-3.5 w-3.5 text-purple-600" />
-                    Voice LLM Token Limit
+                    {allocMode === 'topup' ? 'Add Voice Tokens (+)' : 'Voice LLM Token Limit'}
                   </span>
                   <span className="font-normal text-slate-500">
-                    Used: {(editing.tokenUsage?.voice?.used ?? 0).toLocaleString()}
+                    Current: {editing.tokenUsage?.voice?.limit !== null && editing.tokenUsage?.voice?.limit !== undefined ? editing.tokenUsage.voice.limit.toLocaleString() : 'Unlimited'} (Used: {(editing.tokenUsage?.voice?.used ?? 0).toLocaleString()})
                   </span>
                 </label>
                 <input
@@ -451,33 +546,92 @@ export default function AllAccountsPage() {
                   step={1}
                   value={voiceLimitInput}
                   onChange={(e) => setVoiceLimitInput(e.target.value)}
-                  placeholder="Leave blank for Unlimited (e.g. 20000)"
+                  placeholder={allocMode === 'topup' ? 'e.g. 20000' : 'Leave blank for Unlimited (or 0 to block)'}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-purple-500 focus:bg-white focus:outline-none"
                 />
+                {allocMode === 'topup' && Number(voiceLimitInput) > 0 && (
+                  <p className="text-[11px] font-medium text-purple-700">
+                    New total Voice limit: {((editing.tokenUsage?.voice?.limit ?? 0) + Number(voiceLimitInput)).toLocaleString()} tokens
+                  </p>
+                )}
               </div>
 
-              <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                Leave a field blank to remove its cap (Unlimited). Limits apply to all users in{' '}
-                <span className="font-semibold text-slate-700">{editing.Tenant.name}</span>.
-              </p>
+              {allocMode === 'topup' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">Top-Up Note (optional)</label>
+                  <input
+                    type="text"
+                    value={topupNote}
+                    onChange={(e) => setTopupNote(e.target.value)}
+                    placeholder="e.g. Monthly recharge, Bonus package"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setEditing(null)}
                   className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                  className={`rounded-xl px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+                    allocMode === 'topup'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-indigo-600 hover:bg-indigo-700'
+                  }`}
                 >
-                  {saving ? 'Saving...' : 'Save Limits'}
+                  {saving ? 'Saving...' : allocMode === 'topup' ? 'Top Up Tokens' : 'Save Fixed Limits'}
                 </button>
               </div>
             </form>
+
+            {/* Top-Up History Table */}
+            <div className="mt-6 border-t border-slate-200 pt-4">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 mb-2">
+                <History className="h-3.5 w-3.5" />
+                Top-Up History ({topupHistory.length})
+              </div>
+              {loadingHistory ? (
+                <p className="text-xs text-slate-400 py-3">Loading history...</p>
+              ) : topupHistory.length === 0 ? (
+                <p className="text-xs text-slate-400 py-3">No top-ups recorded yet for this company.</p>
+              ) : (
+                <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-2">Date</th>
+                        <th className="px-3 py-2">Text</th>
+                        <th className="px-3 py-2">Voice</th>
+                        <th className="px-3 py-2">Note</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {topupHistory.map((t) => (
+                        <tr key={t.id}>
+                          <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">
+                            {new Date(t.createdAt).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' })}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-emerald-700">
+                            {t.textTokens > 0 ? `+${t.textTokens.toLocaleString()}` : '—'}
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-purple-700">
+                            {t.voiceTokens > 0 ? `+${t.voiceTokens.toLocaleString()}` : '—'}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{t.note || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

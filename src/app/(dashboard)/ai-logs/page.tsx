@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/providers/auth-provider';
 import {
@@ -19,12 +19,15 @@ import {
   Download,
   Calendar,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  MessageSquare
 } from 'lucide-react';
 
 interface AiLogItem {
   id: string;
   tenantId?: string;
+  visitorSessionId?: number | null;
   mode: string;
   userQuery: string;
   modelUsed: string;
@@ -54,9 +57,68 @@ export default function AiLogsPage() {
   const [endDate, setEndDate] = useState<string>('');
 
   const [page, setPage] = useState<number>(1);
-  const [limit, setLimit] = useState<number>(10);
+  const [limit, setLimit] = useState<number>(50);
   const [total, setTotal] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(1);
+  const [expandedSessions, setExpandedSessions] = useState<Record<string, boolean>>({});
+
+  const toggleSession = (sessionKey: string) => {
+    setExpandedSessions((prev) => ({
+      ...prev,
+      [sessionKey]: !prev[sessionKey],
+    }));
+  };
+
+  const groupedSessions = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        visitorSessionId: number | null;
+        tenantId?: string;
+        latestAt: string;
+        totalPromptTokens: number;
+        totalCompletionTokens: number;
+        totalCost: number;
+        fallbackCount: number;
+        modes: Set<string>;
+        messages: AiLogItem[];
+      }
+    >();
+
+    for (const log of logs) {
+      const key = log.visitorSessionId != null ? `session-${log.visitorSessionId}` : `unassigned-${log.id}`;
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          key,
+          visitorSessionId: log.visitorSessionId ?? null,
+          tenantId: log.tenantId,
+          latestAt: log.createdAt,
+          totalPromptTokens: 0,
+          totalCompletionTokens: 0,
+          totalCost: 0,
+          fallbackCount: 0,
+          modes: new Set<string>(),
+          messages: [],
+        };
+        map.set(key, group);
+      }
+      if (new Date(log.createdAt) > new Date(group.latestAt)) {
+        group.latestAt = log.createdAt;
+      }
+      group.totalPromptTokens += Number(log.promptTokens || 0);
+      group.totalCompletionTokens += Number(log.completionTokens || 0);
+      group.totalCost += Number(log.estimatedCost || 0);
+      if (log.fallbackTriggered) group.fallbackCount += 1;
+      if (log.mode) group.modes.add(log.mode);
+      group.messages.push(log);
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.latestAt).getTime() - new Date(a.latestAt).getTime()
+    );
+  }, [logs]);
 
   // Reset to page 1 when filters or page size change
   useEffect(() => {
@@ -229,63 +291,167 @@ export default function AiLogsPage() {
             <table className="w-full text-left text-xs text-slate-600">
               <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 <tr>
+                  <th className="py-3 px-4 w-8"></th>
                   <th className="py-3 px-4">Time</th>
                   {isSuperAdmin && <th className="py-3 px-4">Tenant</th>}
                   <th className="py-3 px-4">Mode</th>
-                  <th className="py-3 px-4">User Query</th>
-                  <th className="py-3 px-4">Model</th>
+                  <th className="py-3 px-4">Session / Messages</th>
                   <th className="py-3 px-4">
                     <span className="flex items-center gap-1">
                       Prompt / Comp Tokens
-                      <div className="relative cursor-help" title="Input prompt tokens / Output completion tokens count reported by LLM API">
+                      <div className="relative cursor-help" title="Total input prompt tokens / output completion tokens count reported by LLM API">
                         <HelpCircle className="h-3.5 w-3.5 text-slate-400 hover:text-indigo-600 transition" />
                       </div>
                     </span>
                   </th>
-                  <th className="py-3 px-4">Latency</th>
                   <th className="py-3 px-4">Est. Cost</th>
                   <th className="py-3 px-4">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/80 transition">
-                    <td className="py-3 px-4 whitespace-nowrap text-slate-500 font-mono text-[11px]">
-                      {new Date(log.createdAt).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'medium' })}
-                    </td>
-                    {isSuperAdmin && (
-                      <td className="py-3 px-4 font-mono text-slate-700 font-semibold">{log.tenantId || 'system'}</td>
-                    )}
-                    <td className="py-3 px-4">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
-                        log.mode === 'voice' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                      }`}>
-                        {log.mode === 'voice' ? <Zap className="h-3 w-3" /> : <Code className="h-3 w-3" />}
-                        {log.mode}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 max-w-xs truncate text-slate-900 font-medium" title={log.userQuery}>
-                      {log.userQuery || '<No text prompt>'}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-700">{log.modelUsed}</td>
-                    <td className="py-3 px-4 font-mono">
-                      <span className="text-indigo-600 font-bold">{log.promptTokens}</span> / <span className="text-violet-600 font-bold">{log.completionTokens}</span>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-600">{log.latencyMs}ms</td>
-                    <td className="py-3 px-4 font-mono text-emerald-600 font-bold">${log.estimatedCost.toFixed(6)}</td>
-                    <td className="py-3 px-4">
-                      {log.fallbackTriggered ? (
-                        <span className="inline-flex items-center gap-1 text-red-600 font-bold text-[11px]">
-                          <AlertTriangle className="h-3.5 w-3.5" /> Fallback
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold text-[11px]">
-                          <CheckCircle className="h-3.5 w-3.5" /> OK
-                        </span>
+                {groupedSessions.map((group) => {
+                  const isExpanded = Boolean(expandedSessions[group.key]);
+                  const modesArr = Array.from(group.modes);
+                  const colSpanCount = isSuperAdmin ? 8 : 7;
+
+                  return (
+                    <React.Fragment key={group.key}>
+                      {/* Session Summary Row */}
+                      <tr
+                        onClick={() => toggleSession(group.key)}
+                        className="cursor-pointer bg-white hover:bg-indigo-50/40 transition"
+                      >
+                        <td className="py-3 px-4 text-slate-400">
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 text-indigo-600" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-slate-500 font-mono text-[11px]">
+                          {new Date(group.latestAt).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'medium' })}
+                        </td>
+                        {isSuperAdmin && (
+                          <td className="py-3 px-4 font-mono text-slate-700 font-semibold">
+                            {group.tenantId || 'system'}
+                          </td>
+                        )}
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap gap-1">
+                            {modesArr.map((m) => (
+                              <span
+                                key={m}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                                  m === 'voice'
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                }`}
+                              >
+                                {m === 'voice' ? <Zap className="h-3 w-3" /> : <Code className="h-3 w-3" />}
+                                {m}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                              <MessageSquare className="h-3.5 w-3.5 text-indigo-600" />
+                              {group.visitorSessionId != null
+                                ? `Session #${group.visitorSessionId}`
+                                : 'Standalone Turn'}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {group.messages.length} {group.messages.length === 1 ? 'msg' : 'msgs'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono">
+                          <span className="text-indigo-600 font-bold">{group.totalPromptTokens.toLocaleString()}</span> /{' '}
+                          <span className="text-violet-600 font-bold">{group.totalCompletionTokens.toLocaleString()}</span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-emerald-600 font-bold">
+                          ${group.totalCost.toFixed(6)}
+                        </td>
+                        <td className="py-3 px-4">
+                          {group.fallbackCount > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-red-600 font-bold text-[11px]">
+                              <AlertTriangle className="h-3.5 w-3.5" /> {group.fallbackCount} Fallback
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold text-[11px]">
+                              <CheckCircle className="h-3.5 w-3.5" /> OK
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+
+                      {/* Expanded Individual Messages */}
+                      {isExpanded && (
+                        <tr>
+                          <td colSpan={colSpanCount} className="bg-slate-50/80 px-6 py-3">
+                            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                              <table className="w-full text-left text-xs text-slate-600">
+                                <thead className="bg-slate-100/80 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  <tr>
+                                    <th className="py-2 px-3">Time</th>
+                                    <th className="py-2 px-3">Mode</th>
+                                    <th className="py-2 px-3">User Query</th>
+                                    <th className="py-2 px-3">Prompt / Comp Tokens</th>
+                                    <th className="py-2 px-3">Est. Cost</th>
+                                    <th className="py-2 px-3">Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {group.messages.map((log) => (
+                                    <tr key={log.id} className="hover:bg-slate-50 transition">
+                                      <td className="py-2 px-3 whitespace-nowrap text-slate-500 font-mono text-[11px]">
+                                        {new Date(log.createdAt).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'medium' })}
+                                      </td>
+                                      <td className="py-2 px-3">
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                                            log.mode === 'voice'
+                                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                          }`}
+                                        >
+                                          {log.mode === 'voice' ? <Zap className="h-3 w-3" /> : <Code className="h-3 w-3" />}
+                                          {log.mode}
+                                        </span>
+                                      </td>
+                                      <td className="py-2 px-3 max-w-sm truncate text-slate-900 font-medium" title={log.userQuery}>
+                                        {log.userQuery || '<No text prompt>'}
+                                      </td>
+                                      <td className="py-2 px-3 font-mono">
+                                        <span className="text-indigo-600 font-bold">{log.promptTokens}</span> /{' '}
+                                        <span className="text-violet-600 font-bold">{log.completionTokens}</span>
+                                      </td>
+                                      <td className="py-2 px-3 font-mono text-emerald-600 font-bold">
+                                        ${log.estimatedCost.toFixed(6)}
+                                      </td>
+                                      <td className="py-2 px-3">
+                                        {log.fallbackTriggered ? (
+                                          <span className="inline-flex items-center gap-1 text-red-600 font-bold text-[11px]">
+                                            <AlertTriangle className="h-3.5 w-3.5" /> Fallback
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold text-[11px]">
+                                            <CheckCircle className="h-3.5 w-3.5" /> OK
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                  </tr>
-                ))}
+                    </React.Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -87,7 +87,17 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const mainNavItems: SidebarItem[] = [
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard, resource: 'dashboard', action: 'view' },
     { name: 'Agent Inbox', href: '/agent-inbox', icon: Inbox, resource: 'conversations', action: 'view' },
-    { name: 'Conversations', href: '/conversations', icon: MessageSquare, resource: 'conversations', action: 'view' },
+    {
+      name: 'Contacts',
+      href: '/contacts',
+      icon: MessageSquare,
+      resource: 'conversations',
+      action: 'view',
+      subItems: [
+        { name: 'Conversations', href: '/conversations' },
+        { name: 'Contacts', href: '/contacts' },
+      ]
+    },
     { 
       name: 'Leads', 
       href: '/leads', 
@@ -199,7 +209,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const filteredDomainItems = filterItems(domainNavItems);
 
   const RESERVED_PATHS = React.useMemo(() => [
-    'dashboard', 'analytics', 'conversations', 'agent-inbox', 'ai-agents', 'ai-logs',
+    'dashboard', 'analytics', 'conversations', 'contacts', 'agent-inbox', 'ai-agents', 'ai-logs',
     'leads', 'manage-widget', 'integrations', 'knowledge-base', 'ai-search',
     'team-management', 'departments', 'roles-permissions', 'domain-settings', 'billing', 'account', 'notifications', 'all-accounts'
   ], []);

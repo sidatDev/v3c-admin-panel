@@ -48,6 +48,7 @@ const RESERVED_PATHS = [
   'dashboard',
   'analytics',
   'conversations',
+  'contacts',
   'agent-inbox',
   'ai-agents',
   'ai-logs',

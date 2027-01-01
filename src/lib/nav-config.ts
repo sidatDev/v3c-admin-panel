@@ -31,6 +31,7 @@ export function resolveRoleLevel(user: { role?: string; roleLevel?: string | nul
 export const NAV_ITEM_PERMISSIONS: Record<string, RoleLevel[]> = {
   '/dashboard': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT', 'L4_AGENT'],
   '/conversations': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
+  '/contacts': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
   '/agent-inbox': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT', 'L4_AGENT'],
   '/leads': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT', 'L4_AGENT'],
   '/ai-agents': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
@@ -54,6 +55,8 @@ export const SUB_NAV_ITEM_PERMISSIONS: Record<string, RoleLevel[]> = {
   '/knowledge-base/documents': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
   '/ai-logs': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT'],
   '/ai-logs/usage': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY', 'L3_DEPARTMENT'],
+  '/conversations': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
+  '/contacts': ['L0_PLATFORM', 'L1_GROUP', 'L2_COMPANY'],
 };
 
 export function isNavItemVisible(
